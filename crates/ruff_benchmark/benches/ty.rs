@@ -2442,10 +2442,11 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
+/// Regression benchmark for <https://github.com/astral-sh/ty/issues/5373>.
 /// Independent guards double the possible paths after each case. The final
 /// capture and the original subject exercise different narrowing queries.
 fn benchmark_independent_match_guards(criterion: &mut Criterion) {
-    const NUM_CASES: usize = 8;
+    const NUM_CASES: usize = 6;
     let mut code = String::new();
     for i in 0..NUM_CASES {
         writeln!(code, "class A{i}: pass\nclass B{i}: pass").unwrap();
