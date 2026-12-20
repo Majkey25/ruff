@@ -2442,6 +2442,31 @@ fn benchmark_guarded_class_match(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
+/// Independent guards double the possible paths after each case. The final
+/// capture and the original subject exercise different narrowing queries.
+fn benchmark_independent_match_guards(criterion: &mut Criterion) {
+    const NUM_CASES: usize = 8;
+    let mut code = String::new();
+    for i in 0..NUM_CASES {
+        writeln!(code, "class A{i}: pass\nclass B{i}: pass").unwrap();
+    }
+    code.push_str("def dispatch(x: object) -> object:\n");
+    for i in 0..NUM_CASES {
+        writeln!(code, "    b{i} = isinstance(x, B{i})").unwrap();
+    }
+    code.push_str("    match x:\n");
+    for i in 0..NUM_CASES {
+        writeln!(code, "        case A{i}() if b{i}: return {i}").unwrap();
+    }
+    for result in ["x", "other"] {
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[independent_match_guards_{result}]"),
+            &format!("{code}        case other: return {result}\n"),
+        );
+    }
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
 ///
 /// Each class can have a subclass that implements `Mapping`. Computing what reaches the
@@ -4159,6 +4184,7 @@ criterion_group!(
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
     benchmark_guarded_class_match,
+    benchmark_independent_match_guards,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_positive_intersection_narrowing,
     benchmark_large_isinstance_narrowing,
