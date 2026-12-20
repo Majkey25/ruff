@@ -2327,6 +2327,15 @@ fn add_string_literal_completions<'db>(
         Some(force_escape_quote(&out, quote))
     }
 
+    let comparison = matches!(parent, Some(ast::AnyNodeRef::ExprCompare(_)));
+    if comparison && string_expr.value.is_implicit_concatenated() {
+        return;
+    }
+    let raw = comparison
+        && string_expr
+            .value
+            .iter()
+            .any(|part| part.flags.prefix().is_raw());
     let candidates = model.expected_string_literal_completions(string_expr, parent);
     if candidates.is_empty() {
         return;
@@ -2337,7 +2346,8 @@ fn add_string_literal_completions<'db>(
         let Some(insert) = escape_for_quote(&candidate.value, quote_style) else {
             continue;
         };
-        if !completions.query.is_match(&insert) {
+        // Escape sequences would change the value of a raw string.
+        if (raw && insert != candidate.value) || !completions.query.is_match(&insert) {
             continue;
         }
         completions.add_skip_query(
@@ -8125,6 +8135,38 @@ from typing import Literal
 
 def check(fmt: Literal["flac", "wav"]):
     return "<CURSOR>" in fmt
+"#,
+        );
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
+            @"<No completions found>",
+        );
+    }
+
+    #[test]
+    fn string_literal_completions_raw_comparison() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def check(fmt: Literal["flac", "a\\b"]):
+    return fmt == r"<CURSOR>"
+"#,
+        );
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
+            @r#"flac :: Literal["flac"]"#,
+        );
+    }
+
+    #[test]
+    fn string_literal_completions_concatenated_comparison() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def check(fmt: Literal["flac", "wav"]):
+    return fmt == "fl" "<CURSOR>"
 "#,
         );
         assert_snapshot!(
