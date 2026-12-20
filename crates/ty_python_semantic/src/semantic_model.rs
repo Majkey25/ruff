@@ -689,15 +689,14 @@ impl<'db> SemanticModel<'db> {
         }
     }
 
-    /// Returns completion candidates from a string's expected type and dictionary initializer.
+    /// Returns string completions from the expected type, a comparison or a dictionary initializer.
     ///
-    /// If provided, `subscript` must have `string_expr` as its complete slice.
     /// Initializer keys are suggestions, not a guarantee that a mutable dictionary still contains
     /// them or that it contains no other keys.
     pub fn expected_string_literal_completions(
         &self,
         string_expr: &ast::ExprStringLiteral,
-        subscript: Option<&ast::ExprSubscript>,
+        parent: Option<ast::AnyNodeRef<'_>>,
     ) -> Vec<ExpectedStringLiteralCompletion<'db>> {
         struct StringLiteralCandidates;
         type StringLiteralCandidatesVisitor<'db> = CycleDetector<
@@ -751,11 +750,35 @@ impl<'db> SemanticModel<'db> {
         let mut candidates = expected_ty.map_or_default(|expected_ty| {
             collect(db, expected_ty, &StringLiteralCandidatesVisitor::default())
         });
+        // A comparison can suggest values without imposing a type on either operand.
+        if candidates.is_empty()
+            && self.in_string_annotation_expr.is_none()
+            && let Some(ast::AnyNodeRef::ExprCompare(compare)) = parent
+        {
+            for (left, op, right) in compare.iter() {
+                if !matches!(op, ast::CmpOp::Eq | ast::CmpOp::NotEq) {
+                    continue;
+                }
+                let other = if left.range() == string_expr.range() {
+                    right
+                } else if right.range() == string_expr.range() {
+                    left
+                } else {
+                    continue;
+                };
+                if !other.is_string_literal_expr()
+                    && let Some(ty) = other.inferred_type(self)
+                {
+                    candidates.extend(collect(db, ty, &StringLiteralCandidatesVisitor::default()));
+                }
+            }
+        }
         // Finite choices from the expected type take precedence. A string used as the complete
         // subscript key can fall back to initializer keys that fit any known expected type.
         if candidates.is_empty()
             && self.in_string_annotation_expr.is_none()
-            && let Some(subscript) = subscript
+            && let Some(ast::AnyNodeRef::ExprSubscript(subscript)) = parent
+            && subscript.slice.range() == string_expr.range()
         {
             self.dictionary_initializer_keys(
                 &subscript.value,

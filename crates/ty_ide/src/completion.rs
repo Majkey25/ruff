@@ -65,7 +65,7 @@ pub fn completion<'db>(
         add_string_literal_completions(
             &model,
             string_expr,
-            context.cursor.subscript_for_string(string_expr),
+            context.cursor.string_parent(string_expr),
             context.cursor.string_quote_style(),
             &mut completions,
         );
@@ -1022,13 +1022,8 @@ impl<'m> ContextCursor<'m> {
         }
     }
 
-    /// Returns the subscript whose complete slice is this string.
-    fn subscript_for_string(
-        &self,
-        string_expr: &ast::ExprStringLiteral,
-    ) -> Option<&'m ast::ExprSubscript> {
-        let parent = self
-            .covering_node
+    fn string_parent(&self, string_expr: &ast::ExprStringLiteral) -> Option<ast::AnyNodeRef<'m>> {
+        self.covering_node
             .ancestors()
             .skip_while(|node| {
                 !matches!(
@@ -1037,12 +1032,7 @@ impl<'m> ContextCursor<'m> {
                         if expr.range() == string_expr.range()
                 )
             })
-            .nth(1)?;
-        let ast::AnyNodeRef::ExprSubscript(subscript) = parent else {
-            return None;
-        };
-
-        (subscript.slice.range() == string_expr.range()).then_some(subscript)
+            .nth(1)
     }
 
     /// Returns the quote style of the string literal that the cursor is positioned within, if any.
@@ -2301,7 +2291,7 @@ fn add_keyword_completions<'db>(
 fn add_string_literal_completions<'db>(
     model: &SemanticModel<'db>,
     string_expr: &ast::ExprStringLiteral,
-    subscript: Option<&ast::ExprSubscript>,
+    parent: Option<ast::AnyNodeRef<'_>>,
     quote_style: Option<Quote>,
     completions: &mut Completions<'db>,
 ) {
@@ -2337,7 +2327,7 @@ fn add_string_literal_completions<'db>(
         Some(force_escape_quote(&out, quote))
     }
 
-    let candidates = model.expected_string_literal_completions(string_expr, subscript);
+    let candidates = model.expected_string_literal_completions(string_expr, parent);
     if candidates.is_empty() {
         return;
     }
@@ -8089,6 +8079,57 @@ value: Literal["apple", "banana"] = "app<CURSOR>"
         assert_snapshot!(
             builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
             @r#"apple :: Literal["apple"]"#,
+        );
+    }
+
+    #[test]
+    fn string_literal_completions_equality() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def check(fmt: Literal["flac", "wav"]):
+    return fmt == "<CURSOR>"
+"#,
+        );
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
+            @r#"
+        flac :: Literal["flac"]
+        wav :: Literal["wav"]
+        "#,
+        );
+    }
+
+    #[test]
+    fn string_literal_completions_reversed_inequality() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def check(fmt: Literal["flac", "wav"]):
+    return "fl<CURSOR>" != fmt
+"#,
+        );
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
+            @r#"flac :: Literal["flac"]"#,
+        );
+    }
+
+    #[test]
+    fn string_literal_completions_not_for_membership() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+def check(fmt: Literal["flac", "wav"]):
+    return "<CURSOR>" in fmt
+"#,
+        );
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
+            @"<No completions found>",
         );
     }
 
